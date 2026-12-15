@@ -145,8 +145,8 @@ docker run -d --name pg_pinecone -p $PORT:5432 \
   pineconeteam/pg_pinecone:0.15.0-pg17 \
   -c shared_preload_libraries=pg_pinecone
 for i in $(seq 60); do psql postgresql://postgres:secret@localhost:$PORT -c '' 2>/dev/null && break; sleep 1; done
-psql postgresql://postgres:secret@localhost:$PORT -c "CREATE DATABASE app;"
-export PG_DSN=postgresql://postgres:secret@localhost:$PORT/app
+psql postgresql://postgres:secret@localhost:$PORT -c "CREATE DATABASE app;" &&
+  export PG_DSN=postgresql://postgres:secret@localhost:$PORT/app
 ```
 
 Use the tag `0.15.0-pg18` for PostgreSQL 18.
