@@ -7,7 +7,7 @@ This runbook moves the vectors in the user's Chroma collections into Postgres ta
 
 > **Tell the user up front:** "I'll check prerequisites first and tell you if anything blocks the migration. Then I'll ask before every step that reads or changes your data, and you can stop at any step."
 
-Tested with pg_pinecone 0.11.0 on PostgreSQL 17 and 18, with chromadb 0.6 and 1.x.
+Tested with pg_pinecone 0.15.0 on PostgreSQL 17 and 18, with chromadb 0.6 and 1.x.
 
 ## Chroma Cloud: read this first
 
@@ -16,7 +16,8 @@ If the app uses `CloudClient`, Chroma Cloud is shutting down. Writes stopped on 
 - Before Step 2, offer to run `scripts/export.py` for every collection (APPROVAL). It reads Chroma Cloud and writes `<collection>.jsonl.gz` and `<collection>.manifest.json` to the current folder. Nothing in Chroma changes. If today is Dec 21 or later, say plainly that this is urgent.
 - In Step 4, copy from the snapshot: run `migrate.py --from-export <collection>` instead of `--collection`. It doesn't need Chroma at all.
 - Skip Step 6. The data can't change any more, so the trial copy is the final copy and no write pause is needed.
-- Run the Step 4d check before Dec 22 if you can. `validate.py` queries Chroma Cloud, so its comparison only works while reads do. After that, check that `loaded` equals `exported` in the manifest, run the index check, and measure Postgres latency alone with `validate.py --no-chroma --queries queries.jsonl`.
+- Run the Step 4d check before Dec 22 if you can. `validate.py` queries Chroma Cloud, so its comparison only works while reads do. After that, check that `loaded` equals `exported` in the manifest, run the index check, and measure Postgres latency alone with `validate.py --no-chroma --queries queries_<collection>.jsonl`.
+- A snapshot takes about 9 bytes per dimension per row, about 13 GB per million 1,536-dimension rows. Check free disk space first.
 - The scripts read 100 rows at a time from Chroma Cloud. If a read fails with a quota or size error, lower `--batch-size`.
 
 ## Rules
@@ -51,7 +52,7 @@ Search the code. Ask the user for anything you can't find.
 | Chroma location | Path for `PersistentClient`; host and port for `HttpClient`; tenant, database and API key for `CloudClient` |
 | chromadb version | The app's lockfile, `requirements.txt` or `pyproject.toml` |
 | Embedding model | The embedding function used with Chroma |
-| Filter key per collection | The metadata key in `where=` filters that the code uses most. Often a tenant or user ID. |
+| Filter key per collection | The metadata key the code most often matches by equality in `where=` (`{"key": value}` or `$eq`). Often a tenant or user ID. Only equality uses the filter column. |
 | Target Postgres | Ask: a new local Docker container, or an existing server |
 | Postgres connection string | Ask, or use `postgresql://postgres:secret@localhost:5432/app` for Docker |
 
@@ -65,12 +66,15 @@ export CHROMA_PATH=./chroma            # persistent only
 # export CHROMA_HOST=localhost CHROMA_PORT=8000                        # http only
 # export CHROMA_TENANT=... CHROMA_DATABASE=... CHROMA_API_KEY=...      # cloud only
 export PG_DSN=postgresql://postgres:secret@localhost:5432/app
+export SCRIPTS=<absolute path to the scripts folder>
 ```
+
+Run the scripts from the app's folder by their absolute path. With a wrong path, `uv run` falls back to the app's own project and creates `.venv/` and `uv.lock` in it.
 
 Then run:
 
 ```bash
-uv run --with "chromadb==<app's version>" scripts/inventory.py > inventory.json
+uv run --with "chromadb==<app's version>" "$SCRIPTS/inventory.py" > inventory.json
 ```
 
 For an existing Postgres server, connect with `psql` and run only the read-only queries below.
@@ -83,7 +87,7 @@ For an existing Postgres server, connect with `psql` and run only the read-only 
 | 4 | Vectors stored | `has_embeddings` in `inventory.json` | `true` | The collection has no vectors to copy. It would need re-embedding first. |
 | 5 | Dimension | `dimension` in `inventory.json` | 2,038 or less | Over 2,038, the native engine can't index it. See [Dimension rules](#dimension-rules). |
 | 6a | Docker (Docker path) | `docker info` | Runs | Install or start Docker |
-| 6b | Port free (Docker path) | `psql postgresql://localhost:5432 -c ''` fails to connect | Nothing on 5432 | Use another port, for example `-p 5433:5432`, and change `PG_DSN` |
+| 6b | Port free (Docker path) | `psql postgresql://localhost:5432 -c ''` fails to connect | Nothing on 5432 | Not a blocker: use another port, for example `-p 5433:5432`, in Step 3c and `PG_DSN` |
 | 6c | Postgres version (existing server) | `SHOW server_version_num;` | 170000 or higher | Upgrade to PostgreSQL 17 or 18 |
 | 6d | Superuser (existing server) | `SELECT rolsuper FROM pg_roles WHERE rolname = current_user;` | `true` | Use a superuser account. Managed hosts that don't allow your own extensions can't run pg_pinecone. Use Docker instead. |
 | 6e | Extensions available (existing server) | `SELECT name FROM pg_available_extensions WHERE name IN ('vector', 'pg_pinecone');` | Both listed | Install pg_pinecone on the server first: https://github.com/pinecone-io/pg_pinecone#quickstart |
@@ -111,7 +115,7 @@ If `present_in` is lower than `sample_size`, some rows lack the key. Those rows 
 
 Table names use lowercase letters, digits, and `_`. Replace other characters in the collection name with `_`. Name the filter column the same as the filter key.
 
-If `metric_source` is `default`, the collection never set a metric, so it is `l2`. Tell the user.
+If `metric` is `l2`, tell the user and confirm it's intended. It's Chroma's default, and chromadb 1.x records it as `configuration` even when the app never set one.
 
 ### 3b. Ask for approval
 
@@ -123,7 +127,7 @@ Show:
 
 Then say what will change:
 
-- **Docker path:** starts a container named `pg_pinecone` on port 5432 and creates the database `app`. Undo: `docker rm -f pg_pinecone`.
+- **Docker path:** starts a container named `pg_pinecone` on port 5432 (or the port from check 6b) and creates the database `app`. Undo: `docker rm -f pg_pinecone`.
 - **Existing server:** enables the `vector` and `pg_pinecone` extensions in the target database. Undo: `DROP EXTENSION pg_pinecone; DROP EXTENSION vector;` (only if nothing else uses them).
 - **Both:** creates one empty table per collection. Undo: `DROP TABLE <table>;`.
 - Chroma does not change, and writes are not paused yet.
@@ -135,14 +139,17 @@ Choices: **Approve** / **Change** (a different filter column, skip a collection)
 Docker path:
 
 ```bash
-docker run -d --name pg_pinecone -p 5432:5432 \
+PORT=5432   # or the port from check 6b
+docker run -d --name pg_pinecone -p $PORT:5432 \
   -e POSTGRES_PASSWORD=secret \
-  pineconeteam/pg_pinecone:0.11.0-pg17 \
+  pineconeteam/pg_pinecone:0.15.0-pg17 \
   -c shared_preload_libraries=pg_pinecone
-psql postgresql://postgres:secret@localhost:5432 -c "CREATE DATABASE app;"
+for i in $(seq 60); do psql postgresql://postgres:secret@localhost:$PORT -c '' 2>/dev/null && break; sleep 1; done
+psql postgresql://postgres:secret@localhost:$PORT -c "CREATE DATABASE app;" &&
+  export PG_DSN=postgresql://postgres:secret@localhost:$PORT/app
 ```
 
-Use the tag `0.11.0-pg18` for PostgreSQL 18.
+Use the tag `0.15.0-pg18` for PostgreSQL 18.
 
 Both paths, in the target database:
 
@@ -178,7 +185,7 @@ Choices: **Approve** / **Approve one collection first** / **Exit**.
 ### 4b. Copy
 
 ```bash
-uv run --with "chromadb==<version>" scripts/migrate.py \
+uv run --with "chromadb==<version>" "$SCRIPTS/migrate.py" \
   --collection <collection> --table <table> --filter-key <key> --filter-type <bigint|text>
 ```
 
@@ -203,7 +210,7 @@ ANALYZE <table>;
 
 ### 4d. Check
 
-Run the check the user deploys on with the queries their app actually sends, not random stored vectors. Collect 20 to 100 typical query texts: from the app's logs if it keeps them, from its tests or fixtures, or by asking the user. Embed each one with the app's own embedding function, the same one it passes to Chroma, and write `queries.jsonl` with one line per query:
+Run the check the user deploys on with the queries their app actually sends, not random stored vectors. Collect 20 to 100 typical query texts: from the app's logs if it keeps them, from its tests or fixtures, or by asking the user. Embed each one with the app's own embedding function, the same one it passes to Chroma (if Chroma's default embedding function fails with `no attribute 'enable_truncation'`, add `--with "tokenizers<1"`), and write `queries_<collection>.jsonl` with one line per query:
 
 ```json
 {"text": "refund policy for annual plans", "embedding": [0.012, -0.044, ...]}
@@ -212,11 +219,15 @@ Run the check the user deploys on with the queries their app actually sends, not
 Show the user the query texts and ask if they are representative. If you can't build the file, run the check without `--queries`, and tell the user it used random stored vectors instead.
 
 ```bash
-uv run --with "chromadb==<version>" scripts/validate.py \
-  --collection <collection> --table <table> --metric <l2|cosine|ip> --queries queries.jsonl
+uv run --with "chromadb==<version>" "$SCRIPTS/validate.py" \
+  --collection <collection> --table <table> --metric <l2|cosine|ip> --queries queries_<collection>.jsonl
 ```
 
 Pass: `mean_overlap` of 0.9 or higher. Show the user `lowest_overlap`, the five queries that matched least.
+
+If the table has a filter column, run the check again with `--filter-key <key> --filter-type <bigint|text> --filter-value <a common value>`. Same pass bar.
+
+With normalized embeddings, which most models produce, l2, cosine and ip rank results the same, so a high overlap doesn't confirm the metric. Take the metric from `inventory.json`.
 
 Also show `latency_postgres` and `latency_chroma` (p50 and p95 in milliseconds). Both are measured from where the script runs, so a remote Chroma Cloud against a local Postgres isn't a like-for-like comparison. If the user has a latency budget, pass it as `--max-p95-ms <ms>`. For numbers that predict production, run the check from where the app runs.
 

@@ -9,21 +9,25 @@ Use this to rewrite the app's Chroma calls in Step 5. `t` is the table, `<op>` i
 | `collection.query(query_embeddings=[v], n_results=k)` | `SELECT id, document, metadata FROM t ORDER BY embedding <op> %s LIMIT k` |
 | `collection.query(query_texts=[...])` | Embed the text with the **same** embedding function the app uses today, then query as above. |
 | `where={"<filter_key>": x}` | `WHERE <filter_key> = %s` (applied during the search) |
-| `where={"k": x}` on any other key | `WHERE metadata->>'k' = %s` (applied after the search) |
-| `where={"k": {"$ne": x}}` | `WHERE metadata->>'k' <> %s` |
-| `where={"k": {"$gt": n}}` (also `$gte`, `$lt`, `$lte`) | `WHERE (metadata->>'k')::numeric > %s` |
-| `where={"k": {"$in": [...]}}` | `WHERE metadata->>'k' = ANY(%s)` |
-| `where={"k": {"$nin": [...]}}` | `WHERE NOT (metadata->>'k' = ANY(%s))` |
+| `where={"k": x}` on any other key | `WHERE metadata @> %s` with `Jsonb({"k": x})` (applied after the search) |
+| `where={"k": {"$ne": x}}` | `WHERE NOT metadata @> %s` with `Jsonb({"k": x})` (keeps rows without `k`, like Chroma) |
+| `where={"k": {"$gt": n}}` (also `$gte`, `$lt`, `$lte`) | `WHERE jsonb_path_exists(metadata, 'strict $.k ? (@ > $v)', jsonb_build_object('v', %s::numeric), true)` |
+| `where={"k": {"$in": [...]}}` | `WHERE metadata->'k' = ANY(%s)` with `[Jsonb(v) for v in values]` |
+| `where={"k": {"$nin": [...]}}` | `WHERE NOT coalesce(metadata->'k' = ANY(%s), false)` with `[Jsonb(v) for v in values]` (keeps rows without `k`) |
 | `where={"$and": [...]}` / `{"$or": [...]}` | `AND` / `OR` |
-| `where_document={"$contains": "s"}` | `WHERE document LIKE '%' || %s || '%'` (case-sensitive, like Chroma) |
-| `where_document={"$not_contains": "s"}` | `WHERE document NOT LIKE '%' || %s || '%'` |
+| `where_document={"$contains": "s"}` | `WHERE strpos(document, %s) > 0` (literal and case-sensitive, like Chroma) |
+| `where_document={"$not_contains": "s"}` | `WHERE strpos(coalesce(document, ''), %s) = 0` (keeps rows with no document, like Chroma) |
 | `collection.get(ids=[...])` | `SELECT id, document, metadata FROM t WHERE id = ANY(%s)` |
 | `collection.get(where=...)` | `SELECT id, document, metadata FROM t WHERE ...` |
 | `collection.count()` | `SELECT count(*) FROM t` |
-| `include=["distances"]` | Add `embedding <op> %s AS distance` to the `SELECT` list |
-| Distance cutoff with `l2` | Use the square root of the Chroma cutoff. Chroma returns squared l2; pgvector doesn't. |
+| `include=["distances"]` | Add the distance in Chroma's units to the `SELECT` list: `(embedding <-> %s)^2` for l2 (Chroma's l2 is squared), `embedding <=> %s` for cosine, `1 + (embedding <#> %s)` for ip (Chroma's ip is `1 - dot`, pgvector's `<#>` is `-dot`) |
+| Distance cutoff | Compare the Chroma cutoff with the distance in Chroma's units above |
 
-`$eq` with a number compares text: `metadata->>'k' = '5'`. To compare as numbers, cast: `(metadata->>'k')::numeric = 5`.
+Chroma returns one list per query (`results["ids"][0]`); Postgres returns rows. Update every caller that reads the old shape.
+
+Metadata comparisons keep Chroma's types: `5`, `"5"` and `true` are different values, and a range skips values that aren't numbers. `Jsonb` is `psycopg.types.json.Jsonb`. In a jsonpath, quote a key that isn't a plain identifier: `'strict $."my-key" ? (@ > $v)'`. `strict` keeps a range from matching inside an array, and `true` (silent) skips rows without the key.
+
+One known difference: Chroma 1.x truncates a fractional operand when the stored value is an integer, so `{"k": 1.4}` also matches a stored `1`. Postgres compares exactly. It matters only if the app compares integer keys with fractional values.
 
 ## Writes
 
