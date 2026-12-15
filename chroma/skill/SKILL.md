@@ -76,7 +76,7 @@ Run the scripts from the app's folder by their absolute path. With a wrong path,
 Then run:
 
 ```bash
-uv run --with "chromadb==<app's version>" $SCRIPTS/inventory.py > inventory.json
+uv run --with "chromadb==<app's version>" "$SCRIPTS/inventory.py" > inventory.json
 ```
 
 For an existing Postgres server, connect with `psql` and run only the read-only queries below.
@@ -141,12 +141,13 @@ Choices: **Approve** / **Change** (a different filter column, skip a collection)
 Docker path:
 
 ```bash
-docker run -d --name pg_pinecone -p 5432:5432 \
+PORT=5432   # or the port from check 6b
+docker run -d --name pg_pinecone -p $PORT:5432 \
   -e POSTGRES_PASSWORD=secret \
   pineconeteam/pg_pinecone:0.15.0-pg17 \
   -c shared_preload_libraries=pg_pinecone
-until psql postgresql://postgres:secret@localhost:5432 -c '' 2>/dev/null; do sleep 1; done
-psql postgresql://postgres:secret@localhost:5432 -c "CREATE DATABASE app;"
+for i in $(seq 60); do psql postgresql://postgres:secret@localhost:$PORT -c '' 2>/dev/null && break; sleep 1; done
+psql postgresql://postgres:secret@localhost:$PORT -c "CREATE DATABASE app;"
 ```
 
 Use the tag `0.15.0-pg18` for PostgreSQL 18.
@@ -185,7 +186,7 @@ Choices: **Approve** / **Approve one collection first** / **Exit**.
 ### 4b. Copy
 
 ```bash
-uv run --with "chromadb==<version>" $SCRIPTS/migrate.py \
+uv run --with "chromadb==<version>" "$SCRIPTS/migrate.py" \
   --collection <collection> --table <table> --filter-key <key> --filter-type <bigint|text>
 ```
 
@@ -219,7 +220,7 @@ Run the check the user deploys on with the queries their app actually sends, not
 Show the user the query texts and ask if they are representative. If you can't build the file, run the check without `--queries`, and tell the user it used random stored vectors instead.
 
 ```bash
-uv run --with "chromadb==<version>" $SCRIPTS/validate.py \
+uv run --with "chromadb==<version>" "$SCRIPTS/validate.py" \
   --collection <collection> --table <table> --metric <l2|cosine|ip> --queries queries_<collection>.jsonl
 ```
 

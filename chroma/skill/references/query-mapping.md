@@ -11,7 +11,7 @@ Use this to rewrite the app's Chroma calls in Step 5. `t` is the table, `<op>` i
 | `where={"<filter_key>": x}` | `WHERE <filter_key> = %s` (applied during the search) |
 | `where={"k": x}` on any other key | `WHERE metadata @> %s` with `Jsonb({"k": x})` (applied after the search) |
 | `where={"k": {"$ne": x}}` | `WHERE NOT metadata @> %s` with `Jsonb({"k": x})` (keeps rows without `k`, like Chroma) |
-| `where={"k": {"$gt": n}}` (also `$gte`, `$lt`, `$lte`) | `WHERE jsonb_path_exists(metadata, '$.k ? (@ > $v)', jsonb_build_object('v', %s::numeric))` |
+| `where={"k": {"$gt": n}}` (also `$gte`, `$lt`, `$lte`) | `WHERE jsonb_path_exists(metadata, 'strict $.k ? (@ > $v)', jsonb_build_object('v', %s::numeric), true)` |
 | `where={"k": {"$in": [...]}}` | `WHERE metadata->'k' = ANY(%s)` with `[Jsonb(v) for v in values]` |
 | `where={"k": {"$nin": [...]}}` | `WHERE NOT coalesce(metadata->'k' = ANY(%s), false)` with `[Jsonb(v) for v in values]` (keeps rows without `k`) |
 | `where={"$and": [...]}` / `{"$or": [...]}` | `AND` / `OR` |
@@ -25,7 +25,9 @@ Use this to rewrite the app's Chroma calls in Step 5. `t` is the table, `<op>` i
 
 Chroma returns one list per query (`results["ids"][0]`); Postgres returns rows. Update every caller that reads the old shape.
 
-Metadata comparisons keep Chroma's types: `5`, `"5"` and `true` are different values, and a range skips values that aren't numbers. `Jsonb` is `psycopg.types.json.Jsonb`. In a jsonpath, quote a key that isn't a plain identifier: `'$."my-key" ? (@ > $v)'`.
+Metadata comparisons keep Chroma's types: `5`, `"5"` and `true` are different values, and a range skips values that aren't numbers. `Jsonb` is `psycopg.types.json.Jsonb`. In a jsonpath, quote a key that isn't a plain identifier: `'strict $."my-key" ? (@ > $v)'`. `strict` keeps a range from matching inside an array, and `true` (silent) skips rows without the key.
+
+One known difference: Chroma 1.x truncates a fractional operand when the stored value is an integer, so `{"k": 1.4}` also matches a stored `1`. Postgres compares exactly. It matters only if the app compares integer keys with fractional values.
 
 ## Writes
 
