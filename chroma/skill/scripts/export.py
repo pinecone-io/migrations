@@ -15,7 +15,7 @@ import gzip
 import json
 import os
 
-from _chroma import get_client, get_metric
+from _chroma import get_client, get_metric, open_collection
 
 parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
 parser.add_argument("--collection", required=True)
@@ -28,7 +28,7 @@ parser.add_argument(
 )
 args = parser.parse_args()
 
-collection = get_client().get_collection(args.collection)
+collection = open_collection(get_client(), args.collection)
 metric, metric_source = get_metric(collection)
 total = collection.count()
 written = 0

@@ -73,9 +73,9 @@ def to_filter_value(value):
 
 def chroma_batches():
     """Yield lists of (id, embedding, document, metadata) from Chroma."""
-    from _chroma import get_client
+    from _chroma import get_client, open_collection
 
-    collection = get_client().get_collection(args.collection)
+    collection = open_collection(get_client(), args.collection)
     total = collection.count()
     for offset in range(0, total, args.batch_size):
         page = collection.get(
@@ -103,9 +103,9 @@ def export_batches():
 
 
 if args.collection:
-    from _chroma import get_client
+    from _chroma import get_client, open_collection
 
-    source_count = get_client().get_collection(args.collection).count()
+    source_count = open_collection(get_client(), args.collection).count()
     batches = chroma_batches()
 else:
     with open(f"{args.from_export}.manifest.json", encoding="utf-8") as f:

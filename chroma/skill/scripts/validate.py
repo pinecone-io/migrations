@@ -79,9 +79,9 @@ knn = sql.SQL(
 
 collection = None
 if not args.no_chroma:
-    from _chroma import get_client
+    from _chroma import get_client, open_collection
 
-    collection = get_client().get_collection(args.collection)
+    collection = open_collection(get_client(), args.collection)
 
 with psycopg.connect(os.environ["PG_DSN"]) as conn:
     register_vector(conn)

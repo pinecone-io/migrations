@@ -4,7 +4,7 @@ Guides, agent skills, and scripts for moving vector data into Pinecone products 
 
 | Source | Target | Folder |
 | --- | --- | --- |
-| Chroma (Cloud and open source) | Postgres with [pg_pinecone](https://github.com/pinecone-io/pg_pinecone) | [chroma/](chroma/) |
+| Chroma (Cloud and open source) | [Pinecone](https://docs.pinecone.io), or Postgres with [pg_pinecone](https://github.com/pinecone-io/pg_pinecone) | [chroma/](chroma/) |
 
 ## What's in a folder
 
@@ -15,4 +15,4 @@ Every runbook checks prerequisites first, asks before each step that reads or ch
 
 ## Chroma Cloud users
 
-Chroma Cloud stopped accepting writes on Dec 7, 2026 and stops serving reads on Dec 22, 2026. Start with `chroma/skill/scripts/export.py` to save a local snapshot of each collection before then. See [chroma/RUNBOOK.md](chroma/RUNBOOK.md).
+Chroma Cloud stopped accepting writes on Dec 7, 2026 and stops serving reads on Dec 22, 2026. Start with `chroma/skill/scripts/export.py` to save a local snapshot of each collection before then. The snapshot works for both destinations. See [chroma/RUNBOOK.md](chroma/RUNBOOK.md).

@@ -13,7 +13,7 @@ import argparse
 import json
 from collections import Counter, defaultdict
 
-from _chroma import collection_names, get_client, get_metric
+from _chroma import collection_names, get_client, get_embedding_function, get_metric, open_collection
 
 parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
 parser.add_argument("--sample", type=int, default=1000, help="rows to sample per collection")
@@ -22,7 +22,7 @@ args = parser.parse_args()
 client = get_client()
 report = []
 for name in collection_names(client):
-    collection = client.get_collection(name)
+    collection = open_collection(client, name)
     metric, source = get_metric(collection)
     page = collection.get(limit=args.sample, include=["embeddings", "metadatas"])
     embeddings = page["embeddings"]
@@ -40,6 +40,7 @@ for name in collection_names(client):
         "dimension": len(embeddings[0]) if has_embeddings else None,
         "metric": metric,
         "metric_source": source,
+        "embedding_function": get_embedding_function(collection),
         "sample_size": len(page["ids"]),
         "metadata_keys": {
             key: {"types": dict(types), "present_in": sum(types.values())}

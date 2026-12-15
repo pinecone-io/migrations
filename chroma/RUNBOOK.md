@@ -1,22 +1,65 @@
-# Runbook: migrate Chroma to Postgres with pg_pinecone
+# Runbook: migrate from Chroma to Pinecone or pg_pinecone
 
 This runbook has the same steps as [skill/SKILL.md](skill/SKILL.md), as a plain file for any coding agent (Cursor, Codex, Windsurf, and others). Point your agent at this file and the [skill/scripts](skill/scripts) folder, and tell it to follow the runbook. Script paths below are relative to `skill/`.
 
+This runbook moves the vectors in the user's Chroma collections to one of two places, checks that search results match, updates the app's code, and switches the app over:
 
-This runbook moves the vectors in the user's Chroma collections into Postgres tables, indexes them with pg_pinecone, checks that search results match, updates the app's code, and switches the app over. Everything runs inside Postgres. No Pinecone account or API key is needed.
+- Pinecone, a hosted vector database. It needs a Pinecone account and API key.
+- Postgres with pg_pinecone, an open-source extension. Everything runs inside Postgres. You don't need a Pinecone account.
 
-> **Tell the user up front:** "I'll check prerequisites first and tell you if anything blocks the migration. Then I'll ask before every step that reads or changes your data, and you can stop at any step."
+[Pick the destination](#pick-the-destination) first. For Pinecone, follow [references/to-pinecone.md](skill/references/to-pinecone.md). For Postgres, follow Steps 1 to 7 below.
 
-Tested with pg_pinecone 0.15.0 on PostgreSQL 17 and 18, with chromadb 0.6 and 1.x.
+> **Tell the user up front:** "I'll read your code first and suggest where to move your vectors. Then I'll ask before every step that reads or changes your data, and you can stop at any step."
+
+The Postgres path is tested with pg_pinecone 0.15.0 on PostgreSQL 17 and 18, with chromadb 0.6 and 1.x.
+
+## Pick the destination
+
+Do this before anything else. It only reads the user's code. Never print a connection string or key you find. Report the host name only.
+
+### What to look for
+
+| Question | Where to look |
+|---|---|
+| Which Chroma? | `CloudClient` is Chroma Cloud. `PersistentClient`, `EphemeralClient`, and `HttpClient` are open source. An `HttpClient` pointed at `api.trychroma.com` is Chroma Cloud. |
+| Does the app use Postgres? | Drivers and ORMs in the dependency files (`psycopg`, `asyncpg`, `sqlalchemy`, `pg`, `prisma`, `drizzle-orm`), a `postgres` image in a compose file, or a `postgresql://` URL in the config |
+| Who runs that Postgres? | The host in the URL. `localhost`, a compose service, or the user's own server can install extensions. Managed hosts such as RDS, Cloud SQL, Supabase, and Neon usually only allow extensions from their own list. |
+| Does it use Pinecone already? | The `pinecone` package or `PINECONE_API_KEY` in the config |
+
+### What to recommend
+
+Use the first row that matches:
+
+| What you found | Recommend | Why |
+|---|---|---|
+| The app already uses Pinecone | Pinecone | The account and client are already there |
+| Chroma Cloud | Pinecone | They use a hosted service today, so there is no new server to run |
+| Open-source Chroma, and a Postgres server they can install extensions on | Postgres with pg_pinecone | Vectors sit next to their app data, with no new service |
+| Open-source Chroma, and Postgres on a managed host | Ask | pg_pinecone needs a host that allows it. If theirs doesn't, the choice is Pinecone or a separate Postgres server. |
+| Open-source Chroma, no Postgres | Ask | Pinecone if they want it hosted, pg_pinecone if they want to run it themselves |
+
+Two facts override the table:
+
+- A collection has more than 2,038 dimensions: pg_pinecone's native index can't hold it. Recommend Pinecone. The code may not show the dimension, so check it again when `inventory.json` exists, and come back to this choice if it's over.
+- The data must stay on the user's own servers: recommend pg_pinecone.
+
+### Confirm with the user
+
+Tell them what you found, what you recommend, and why, in two or three sentences. Where the table says to ask, don't recommend one. Explain the difference and ask which they prefer. Say what the code can't tell you: whether they can install Postgres extensions, and whether they'd rather have it hosted. Say that Pinecone stores their vectors, text, and metadata in Pinecone's cloud, and link to https://www.pinecone.io/pricing/ for cost.
+
+Choices: **Pinecone** / **Postgres with pg_pinecone** / **Exit**. On Chroma Cloud, add **Save a snapshot first, decide later**, because the snapshot is the same for both. For that choice, do Steps 1 and 2 of [references/to-pinecone.md](skill/references/to-pinecone.md) without its dry run, then ask again.
+
+Stop and wait for the answer. The user decides, even against the recommendation.
 
 ## Chroma Cloud: read this first
 
-If the app uses `CloudClient`, Chroma Cloud is shutting down. Writes stopped on Dec 7, 2026, and reads stop on Dec 22, 2026. After Dec 22 the data can't be read at all. This changes the steps:
+If the app uses `CloudClient`, Chroma Cloud is shutting down. Writes stopped on Dec 7, 2026, and reads stop on Dec 22, 2026. After Dec 22 the data can't be read at all. This changes the Postgres steps below. The Pinecone steps already allow for it.
 
 - Before Step 2, offer to run `scripts/export.py` for every collection (APPROVAL). It reads Chroma Cloud and writes `<collection>.jsonl.gz` and `<collection>.manifest.json` to the current folder. Nothing in Chroma changes. If today is Dec 21 or later, say plainly that this is urgent.
 - In Step 4, copy from the snapshot: run `migrate.py --from-export <collection>` instead of `--collection`. It doesn't need Chroma at all.
 - Skip Step 6. The data can't change any more, so the trial copy is the final copy and no write pause is needed.
 - Run the Step 4d check before Dec 22 if you can. `validate.py` queries Chroma Cloud, so its comparison only works while reads do. After that, check that `loaded` equals `exported` in the manifest, run the index check, and measure Postgres latency alone with `validate.py --no-chroma --queries queries_<collection>.jsonl`.
+- After Dec 22 there is no going back to Chroma Cloud. Where a step below says to stay on Chroma or keep the Chroma data, the snapshot files are what the user keeps. Tell them this before Step 7.
 - A snapshot takes about 9 bytes per dimension per row, about 13 GB per million 1,536-dimension rows. Check free disk space first.
 - The scripts read 100 rows at a time from Chroma Cloud. If a read fails with a quota or size error, lower `--batch-size`.
 
@@ -30,12 +73,14 @@ If the app uses `CloudClient`, Chroma Cloud is shutting down. Writes stopped on 
 6. Keep a log of every command you run and its result.
 7. Use simple words. Define a term the first time you use it, using [Terms](#terms).
 
+The steps from here on are for Postgres with pg_pinecone.
+
 ## Step 1: Explain the plan and ask to start (APPROVAL)
 
 Run nothing before this approval. Tell the user:
 
 - What this does: copies their Chroma vectors into Postgres, checks the copy, helps update their code, and switches the app over.
-- The six approvals they will see: start, set up Postgres, trial copy, code changes, pause writes, and final copy, switch over. For Chroma Cloud: a snapshot first, and no write pause or final copy (see [Chroma Cloud](#chroma-cloud-read-this-first)).
+- The six approvals they will see: start, set up Postgres, trial copy, code changes, pause writes for the final copy, and switch over. For Chroma Cloud: a snapshot first, and no write pause or final copy (see [Chroma Cloud](#chroma-cloud-read-this-first)).
 - What Step 2 does. It only reads: it searches their code for how they use Chroma, lists their Chroma collections, reads up to 1,000 rows from each, and checks their Postgres or Docker setup. It writes `inventory.json` to the current folder. Nothing in Chroma or Postgres changes.
 
 Choices: **Approve** (run the read-only checks) / **Exit**.
@@ -51,7 +96,7 @@ Search the code. Ask the user for anything you can't find.
 | Chroma client type | Search for `PersistentClient`, `HttpClient`, or `CloudClient` |
 | Chroma location | Path for `PersistentClient`; host and port for `HttpClient`; tenant, database and API key for `CloudClient` |
 | chromadb version | The app's lockfile, `requirements.txt` or `pyproject.toml` |
-| Embedding model | The embedding function used with Chroma |
+| Embedding model | The embedding function in the code, or `embedding_function` in `inventory.json` after Step 2b. If the code never names one, it's usually Chroma's default, `all-MiniLM-L6-v2` with 384 dimensions. Confirm it with the user. |
 | Filter key per collection | The metadata key the code most often matches by equality in `where=` (`{"key": value}` or `$eq`). Often a tenant or user ID. Only equality uses the filter column. |
 | Target Postgres | Ask: a new local Docker container, or an existing server |
 | Postgres connection string | Ask, or use `postgresql://postgres:secret@localhost:5432/app` for Docker |
@@ -83,14 +128,14 @@ For an existing Postgres server, connect with `psql` and run only the read-only 
 |---|---|---|---|---|
 | 1 | uv installed | `uv --version` | Prints a version | Install uv: https://docs.astral.sh/uv/getting-started/installation/ |
 | 2 | chromadb version known | Step 2a | Found | Ask the user. If unknown, offer to copy the Chroma folder and point `CHROMA_PATH` at the copy, so the original can't change. |
-| 3 | Chroma reachable | `inventory.py` runs | Lists collections | Check the Chroma path, host, or Cloud credentials |
+| 3 | Chroma reachable | `inventory.py` runs | Lists collections | Check the Chroma path, host, or Cloud credentials. If `CHROMA_HOST` is a compose service name, use `localhost` and its published port. If it publishes none, ask the user to publish one. |
 | 4 | Vectors stored | `has_embeddings` in `inventory.json` | `true` | The collection has no vectors to copy. It would need re-embedding first. |
 | 5 | Dimension | `dimension` in `inventory.json` | 2,038 or less | Over 2,038, the native engine can't index it. See [Dimension rules](#dimension-rules). |
 | 6a | Docker (Docker path) | `docker info` | Runs | Install or start Docker |
 | 6b | Port free (Docker path) | `psql postgresql://localhost:5432 -c ''` fails to connect | Nothing on 5432 | Not a blocker: use another port, for example `-p 5433:5432`, in Step 3c and `PG_DSN` |
 | 6c | Postgres version (existing server) | `SHOW server_version_num;` | 170000 or higher | Upgrade to PostgreSQL 17 or 18 |
-| 6d | Superuser (existing server) | `SELECT rolsuper FROM pg_roles WHERE rolname = current_user;` | `true` | Use a superuser account. Managed hosts that don't allow your own extensions can't run pg_pinecone. Use Docker instead. |
-| 6e | Extensions available (existing server) | `SELECT name FROM pg_available_extensions WHERE name IN ('vector', 'pg_pinecone');` | Both listed | Install pg_pinecone on the server first: https://github.com/pinecone-io/pg_pinecone#quickstart |
+| 6d | Superuser (existing server) | `SELECT rolsuper FROM pg_roles WHERE rolname = current_user;` | `true` | Use a superuser account. Managed hosts that don't allow your own extensions can't run pg_pinecone. Try it in Docker, and use a host from the pg_pinecone README's Deploy section (Railway or Render) for production, or go back and pick Pinecone. |
+| 6e | Extensions available (existing server or compose service) | `SELECT name FROM pg_available_extensions WHERE name IN ('vector', 'pg_pinecone');` | Both listed | Install pg_pinecone on the server first: https://github.com/pinecone-io/pg_pinecone#quickstart. For a compose service on the stock `postgres` image, propose changing the image to `pineconeteam/pg_pinecone:0.15.0-pg17` or `-pg18`, matching its major version. Back up the database first, and ask before changing the file. |
 
 ### 2c. Report the results
 
@@ -284,6 +329,7 @@ Extra check: `loaded` must equal `source_count` exactly. Writes are paused, so a
 
 Show the final row counts, overlap scores (and whether they came from real queries), Postgres latency and index checks for each collection. Tell the user:
 
+- The local Docker container is for trying the migration. For production, run these steps against the Postgres server the deployed app uses.
 - Deploying the code from Step 5 sends reads and writes to Postgres. Then they resume writes.
 - Keep the Chroma data until they trust the new setup.
 - Chroma won't get writes made after the switch. To roll back cleanly, they need to write to both for a while, or copy changed rows back into Chroma first.
@@ -332,7 +378,7 @@ Migration report
 |---|---|
 | 1,998 or less | Use `STORAGE PLAIN`. It keeps each vector in its row, so search doesn't need an extra read per candidate. |
 | 1,999 to 2,038 | Leave out `STORAGE PLAIN`. A full row would not fit in one 8 KB page. The index still works. |
-| Over 2,038 | Stop. The native engine refuses it. pg_pinecone's remote engine supports up to 20,000, but it needs a Pinecone API key and is out of this skill's scope. |
+| Over 2,038 | Stop. The native engine refuses it. pg_pinecone's remote engine supports up to 20,000, but it needs a Pinecone API key. Offer [Pinecone](skill/references/to-pinecone.md) instead. |
 
 ## Terms
 
