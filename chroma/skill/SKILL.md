@@ -7,7 +7,7 @@ description: Migrate vectors from Chroma (open-source or Chroma Cloud) to Pineco
 
 This skill moves the vectors in the user's Chroma collections to one of two places, checks that search results match, updates the app's code, and switches the app over:
 
-- Pinecone, a hosted vector database. It needs a Pinecone account and API key.
+- Pinecone, hosted knowledge infrastructure for AI. It needs a Pinecone account and API key.
 - Postgres with pg_pinecone, an open-source extension. Everything runs inside Postgres. You don't need a Pinecone account.
 
 [Pick the destination](#pick-the-destination) first. For Pinecone, follow [references/to-pinecone.md](references/to-pinecone.md). For Postgres, follow Steps 1 to 7 below.

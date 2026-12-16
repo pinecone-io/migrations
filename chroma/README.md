@@ -4,7 +4,7 @@ Move your Chroma collections to one of two places:
 
 | Destination | Good fit | Pinecone account |
 | --- | --- | --- |
-| [Pinecone](https://docs.pinecone.io), a hosted vector database | You use Chroma Cloud, or want a hosted service | Yes |
+| [Pinecone](https://docs.pinecone.io), hosted knowledge infrastructure for AI | You use Chroma Cloud, or want a hosted service | Yes |
 | Postgres with [pg_pinecone](https://github.com/pinecone-io/pg_pinecone), an open-source extension | You use open-source Chroma and run your own Postgres | No |
 
 Your coding agent reads your repo, recommends one, and asks you to confirm before it does anything.
