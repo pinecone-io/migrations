@@ -59,7 +59,7 @@ Run the dry run again with the agreed flags until it passes. Use the same flags 
 
 Ask the user to create an account at https://app.pinecone.io if they don't have one, and an API key. They set `PINECONE_API_KEY` in their own shell or secret store. Never ask them to paste it in chat, and never write it to a file that git tracks.
 
-Pick a plan with them. On the Starter plan, storage is limited to 2 GB for the organization, and indexes must be in AWS `us-east-1`. Current limits: https://docs.pinecone.io/reference/api/database-limits/object-limits
+Pick a plan with them. On the Starter plan, a project can have 5 indexes, storage is limited to 2 GB for the organization, and indexes must be in AWS `us-east-1`. Put collections with the same dimension and metric in one index to stay under the limit. Current limits: https://docs.pinecone.io/reference/api/database-limits/object-limits
 
 Show the plan:
 

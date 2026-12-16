@@ -163,7 +163,7 @@ if args.dry_run or problem_counts:
 if "PINECONE_API_KEY" not in os.environ:
     raise SystemExit("Set PINECONE_API_KEY.")
 
-from pinecone import NotFoundError, Pinecone, SchemaBuilder  # noqa: E402
+from pinecone import ForbiddenError, NotFoundError, Pinecone, SchemaBuilder  # noqa: E402
 
 pc = Pinecone(api_key=os.environ["PINECONE_API_KEY"])
 created = False
@@ -176,11 +176,19 @@ if not pc.indexes.exists(name=args.index):
         .add_string_field("document", full_text_search={"language": "en"})
         .build()
     )
-    pc.indexes.create(
-        name=args.index,
-        schema=schema,
-        deployment={"deployment_type": "managed", "cloud": args.cloud, "region": args.region},
-    )
+    try:
+        pc.indexes.create(
+            name=args.index,
+            schema=schema,
+            deployment={"deployment_type": "managed", "cloud": args.cloud, "region": args.region},
+        )
+    except ForbiddenError as e:
+        raise SystemExit(
+            f"Pinecone refused to create index {args.index!r}: {e}\n"
+            "If the project is at its index limit, pass --index with an index this script created "
+            "for the same dimension and metric (each collection gets its own namespace), delete "
+            "an index you don't need, or upgrade the plan."
+        ) from None
     created = True
 
 fields = pc.indexes.describe(name=args.index).schema.fields
@@ -212,12 +220,13 @@ if before and not args.resume:
         "of this load wrote them, or use another --namespace."
     )
 
-batch_size = max(1, min(500, REQUEST_BYTES // (dimension * 22 + 2000)))
 sent, errors = 0, []
 
 
 def send(documents):
     global sent
+    largest = max(len(json.dumps(d).encode()) for d in documents)
+    batch_size = max(1, min(500, REQUEST_BYTES // largest))
     result = index.documents.batch_upsert(
         namespace=namespace, documents=documents, batch_size=batch_size, show_progress=False
     )
