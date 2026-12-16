@@ -19,13 +19,15 @@ import re
 import time
 from collections import Counter, defaultdict
 
+from _pinecone import is_zero, pinecone_id, valid_id
+
 METRICS = {"l2": "euclidean", "cosine": "cosine", "ip": "dotproduct"}
 MAX_DIMENSION = 20_000
-MAX_ID_CHARS = 512
 MAX_KEY_BYTES = 64
 MAX_METADATA_BYTES = 40 * 1024
 MAX_TEXT_BYTES = 100 * 1024
 MAX_TEXT_TOKENS = 10_000
+MAX_TOKEN_BYTES = 1024
 MAX_EXACT_INT = 2**53
 ROWS_PER_CALL = 1000
 REQUEST_BYTES = 1_500_000
@@ -45,6 +47,9 @@ parser.add_argument("--ints-as-strings", action="append", default=[], metavar="K
 parser.add_argument("--lists-as-strings", action="store_true", help="store non-text lists as lists of text")
 parser.add_argument("--omit-long-text", action="store_true",
                     help="load rows whose document is over the text limit without the document")
+parser.add_argument("--remap-ids", action="store_true",
+                    help="give IDs Pinecone refuses a new ID, and save both in PREFIX.id_map.jsonl")
+parser.add_argument("--skip-zero-vectors", action="store_true", help="leave out rows whose vector is all zeros")
 parser.add_argument("--wait", type=int, default=300, help="seconds to wait for the row count to settle")
 args = parser.parse_args()
 if not args.dry_run and not args.index:
@@ -55,6 +60,8 @@ renames = dict(r.split("=", 1) for r in args.rename)
 
 with open(f"{args.from_export}.manifest.json", encoding="utf-8") as f:
     manifest = json.load(f)
+if not manifest.get("pass", True):
+    raise SystemExit(f"This snapshot is incomplete. Run export.py again. {manifest['problems']}")
 if manifest["metric"] not in METRICS:
     raise SystemExit(f"Unknown metric {manifest['metric']!r}.")
 namespace = args.namespace or manifest["collection"]
@@ -73,12 +80,19 @@ def convert(row) -> tuple[dict, list[str], Counter]:
     problems: list[str] = []
     changes: Counter = Counter()
     id_, vector, text = row["id"], row["embedding"], row["document"]
-    if not id_ or not id_.isascii() or "\0" in id_ or len(id_) > MAX_ID_CHARS:
-        problems.append("ID is empty, not ASCII or over 512 characters")
+    new_id = id_
+    if not valid_id(id_):
+        if args.remap_ids:
+            new_id = pinecone_id(id_)
+            changes["IDs replaced"] += 1
+        else:
+            problems.append("ID is empty, not ASCII or over 512 characters")
     if len(vector) != dimension:
         problems.append("vector has a different dimension")
     if not all(map(math.isfinite, vector)):
         problems.append("vector holds NaN or infinity")
+    if is_zero(vector) and not args.skip_zero_vectors:
+        problems.append("vector is all zeros")
 
     metadata = {}
     for old_key, value in (row["metadata"] or {}).items():
@@ -108,23 +122,34 @@ def convert(row) -> tuple[dict, list[str], Counter]:
         elif isinstance(value, float) and not math.isfinite(value):
             problems.append(f"{old_key} holds NaN or infinity")
         metadata[key] = value
+    if new_id != id_:
+        if "chroma_id" in metadata:
+            problems.append("metadata key 'chroma_id' is needed for the old ID")
+        metadata["chroma_id"] = id_
     if len(json.dumps(metadata, ensure_ascii=False).encode()) > MAX_METADATA_BYTES:
         problems.append("metadata is over 40 KB")
 
-    document = {"_id": id_, "embedding": vector, **metadata}
+    document = {"_id": new_id, "embedding": vector, **metadata}
     if text:
         # Pinecone's tokenizer isn't public, so this word count is an estimate.
-        too_long = len(text.encode()) > MAX_TEXT_BYTES or len(re.findall(r"\w+", text)) > MAX_TEXT_TOKENS
+        words = re.findall(r"[^\W_]+", text)
+        too_long = (
+            len(text.encode()) > MAX_TEXT_BYTES
+            or len(words) > MAX_TEXT_TOKENS
+            or any(len(w.encode()) > MAX_TOKEN_BYTES for w in words)
+        )
         if too_long and args.omit_long_text:
             changes["documents left out for length"] += 1
         elif too_long:
-            problems.append("document is over 100 KB or 10,000 words")
+            problems.append("document is over 100 KB or 10,000 words, or has a word over 1,024 bytes")
         else:
             document["document"] = text
     return document, problems, changes
 
 
-checked, text_rows = 0, 0
+checked, text_rows, skipped = 0, 0, 0
+ids: set[str] = set()
+id_map: dict[str, str] = {}
 problem_ids: dict[str, list] = defaultdict(list)
 problem_counts: Counter = Counter()
 changes: Counter = Counter()
@@ -133,6 +158,14 @@ if not dimension or dimension > MAX_DIMENSION:
 for row in rows():
     document, problems, changed = convert(row)
     checked += 1
+    if args.skip_zero_vectors and is_zero(row["embedding"]):
+        skipped += 1
+        continue
+    if document["_id"] in ids:
+        problems.append("ID appears more than once")
+    ids.add(document["_id"])
+    if document["_id"] != row["id"]:
+        id_map[row["id"]] = document["_id"]
     text_rows += "document" in document
     changes.update(changed)
     for problem in set(problems):
@@ -149,6 +182,7 @@ report = {
     "dimension": dimension,
     "metric": metric,
     "rows_checked": checked,
+    "rows_skipped": skipped,
     "rows_with_document": text_rows,
     "changes": dict(changes),
     "problems": [
@@ -221,6 +255,11 @@ if before and not args.resume:
     )
 
 sent, errors = 0, []
+expected = checked - skipped
+if id_map:
+    with open(f"{args.from_export}.id_map.jsonl", "w", encoding="utf-8") as f:
+        for old, new in id_map.items():
+            f.write(json.dumps({"chroma_id": old, "pinecone_id": new}) + "\n")
 
 
 def send(documents):
@@ -236,6 +275,8 @@ def send(documents):
 
 pending = []
 for row in rows():
+    if args.skip_zero_vectors and is_zero(row["embedding"]):
+        continue
     pending.append(convert(row)[0])
     if len(pending) == ROWS_PER_CALL:
         send(pending)
@@ -245,17 +286,18 @@ if pending:
 
 deadline = time.monotonic() + args.wait
 loaded = count()
-while loaded < checked and not errors and time.monotonic() < deadline:
+while loaded < expected and not errors and time.monotonic() < deadline:
     time.sleep(5)
     loaded = count()
 
 print(json.dumps({
     **report,
     "index_created": created,
-    "source_count": checked,
+    "source_count": expected,
+    "id_map": f"{args.from_export}.id_map.jsonl" if id_map else None,
     "sent_this_run": sent,
     "loaded": loaded,
     "errors": errors[:5],
-    "pass": not errors and loaded == checked,
+    "pass": not errors and loaded == expected,
 }, indent=2))
-raise SystemExit(0 if not errors and loaded == checked else 1)
+raise SystemExit(0 if not errors and loaded == expected else 1)

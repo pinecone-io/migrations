@@ -58,7 +58,7 @@ Stop and wait for the answer. The user decides, even against the recommendation.
 
 If the app uses `CloudClient`, Chroma Cloud is shutting down. Writes stopped on Dec 7, 2026, and reads stop on Dec 22, 2026. After Dec 22 the data can't be read at all. This changes the Postgres steps below. The Pinecone steps already allow for it.
 
-- Before Step 2, offer to run `scripts/export.py` for every collection (APPROVAL). It reads Chroma Cloud and writes `<collection>.jsonl.gz` and `<collection>.manifest.json` to the current folder. Nothing in Chroma changes. If today is Dec 21 or later, say plainly that this is urgent.
+- Before Step 2, offer to run `scripts/export.py` for every collection (APPROVAL). It reads Chroma Cloud and writes `<collection>.jsonl.gz` and `<collection>.manifest.json` to the current folder. Nothing in Chroma changes. If today is Dec 21 or later, say plainly that this is urgent. `export.py` fails if the snapshot is missing a row or the row count changed while it ran. If it fails, run it again before you go on.
 - In Step 4, copy from the snapshot: run `migrate.py --from-export <collection>` instead of `--collection`. It doesn't need Chroma at all.
 - Skip Step 6. The data can't change any more, so the trial copy is the final copy and no write pause is needed.
 - Run the Step 4d check before Dec 22 if you can. `validate.py` queries Chroma Cloud, so its comparison only works while reads do. After that, check that `loaded` equals `exported` in the manifest, run the index check, and measure Postgres latency alone with `validate.py --no-chroma --queries queries_<collection>.jsonl`.

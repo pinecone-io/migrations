@@ -22,6 +22,8 @@ export CHROMA_CLIENT=cloud CHROMA_TENANT=... CHROMA_DATABASE=... CHROMA_API_KEY=
 uv run --with "chromadb==<your app's version>" skill/scripts/export.py --collection <name> --out <name>
 ```
 
+Check that it prints `"pass": true`. If it doesn't, the snapshot may be missing rows, so run it again.
+
 ## Scripts
 
 | Script | What it does |

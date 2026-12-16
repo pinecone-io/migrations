@@ -40,6 +40,8 @@ Chroma returns one list per query (`results["ids"][0]`). Pinecone returns matche
 | `{"k": x}`, `$eq`, `$gt`, `$gte`, `$lt`, `$lte`, `$in`, `$and`, `$or` | The same |
 | `{"k": {"$ne": x}}` and `{"k": {"$nin": [...]}}` | The same operators. Both also return rows that don't have `k`. To leave those out, add `{"k": {"$exists": True}}` with `$and`. |
 | `$in` or `$nin` with true and false | Use `$eq` or `$ne`. Pinecone lists only text and numbers for `$in` and `$nin`. |
+| `{"k": {"$contains": x}}` on a list | `{"k": {"$in": [x]}}`. If the load used `--lists-as-strings`, `x` must be text too. |
+| `{"k": {"$not_contains": x}}` on a list | `{"k": {"$nin": [x]}}`, with `x` as text in the same case |
 | `where_document={"$contains": "s"}` | `{"document": {"$match_phrase": "s"}}`, in the same `filter` |
 | `where_document={"$not_contains": "s"}` | `{"document": {"$not": {"$match_phrase": "s"}}}`, in the same `filter` |
 | `where_document={"$regex": ...}` | No equivalent. Filter in the app, or move the pattern into a metadata field. |

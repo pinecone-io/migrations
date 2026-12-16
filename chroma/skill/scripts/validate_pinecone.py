@@ -20,6 +20,8 @@ import time
 import numpy as np
 from pinecone import Pinecone
 
+from _pinecone import is_zero, pinecone_id
+
 WARMUP = 3
 CHUNK = 2000
 
@@ -50,6 +52,9 @@ metric = manifest["metric"]
 namespace = args.namespace or manifest["collection"]
 
 
+zero_ids: set[str] = set()
+
+
 def same(a, b) -> bool:
     return a == b and isinstance(a, bool) == isinstance(b, bool)
 
@@ -60,9 +65,12 @@ def chunks():
     with gzip.open(f"{args.from_export}.jsonl.gz", "rt", encoding="utf-8") as f:
         for line in f:
             row = json.loads(line)
+            if is_zero(row["embedding"]):
+                zero_ids.add(row["id"])
+                continue
             if args.filter_key and not same((row["metadata"] or {}).get(args.filter_key), filter_value):
                 continue
-            ids.append(row["id"])
+            ids.append(pinecone_id(row["id"]))
             vectors.append(row["embedding"])
             if len(ids) == CHUNK:
                 yield ids, np.asarray(vectors, dtype=np.float32)
@@ -144,10 +152,11 @@ for (label, vector, own_id), expected in zip(queries, best):
 mean = sum(o for o, _ in results) / len(results) if results else None
 p95 = float(np.percentile(ms, 95))
 count = index.namespaces.describe(name=namespace).record_count
+expected_count = manifest["exported"] - len(zero_ids)
 passed = (
     mean is not None
     and mean >= 0.9
-    and count == manifest["exported"]
+    and count == expected_count
     and (args.max_p95_ms is None or p95 <= args.max_p95_ms)
 )
 print(json.dumps({
@@ -158,7 +167,8 @@ print(json.dumps({
     "filter": f"{args.filter_key} = {args.filter_value}" if args.filter_key else None,
     "rows_matching_filter": matching if args.filter_key else None,
     "queries": len(queries),
-    "source_count": manifest["exported"],
+    "source_count": expected_count,
+    "zero_vectors_skipped": len(zero_ids),
     "pinecone_count": count,
     "mean_overlap": round(mean, 3) if mean is not None else None,
     "lowest_overlap": [{"query": label, "overlap": round(o, 2)} for o, label in sorted(results)[:5]],

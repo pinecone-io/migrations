@@ -26,12 +26,18 @@ parser.add_argument(
     default=100 if os.environ.get("CHROMA_CLIENT") == "cloud" else 1000,
     help="rows per read (default 100 for Chroma Cloud, 1000 otherwise)",
 )
+parser.add_argument(
+    "--allow-changes",
+    action="store_true",
+    help="accept rows added or deleted during the export: only for a trial copy of a live app",
+)
 args = parser.parse_args()
 
 collection = open_collection(get_client(), args.collection)
 metric, metric_source = get_metric(collection)
 total = collection.count()
-written = 0
+seen: set[str] = set()
+duplicates = 0
 dimension = None
 
 with gzip.open(f"{args.out}.jsonl.gz", "wt", encoding="utf-8") as f:
@@ -46,6 +52,9 @@ with gzip.open(f"{args.out}.jsonl.gz", "wt", encoding="utf-8") as f:
         for id_, emb, doc, meta in zip(
             page["ids"], page["embeddings"], page["documents"], page["metadatas"]
         ):
+            if id_ in seen:
+                duplicates += 1
+                continue
             if emb is None:
                 raise SystemExit(f"Row {id_!r} has no embedding.")
             values = [float(x) for x in emb]
@@ -56,18 +65,31 @@ with gzip.open(f"{args.out}.jsonl.gz", "wt", encoding="utf-8") as f:
                 "document": doc,
                 "metadata": meta or {},
             }) + "\n")
-            written += 1
+            seen.add(id_)
+
+count_after = collection.count()
+problems = []
+if len(seen) != total:
+    problems.append(f"Chroma had {total} rows, but the snapshot has {len(seen)} different IDs.")
+if count_after != total:
+    problems.append(f"The row count changed from {total} to {count_after} during the export.")
+passed = not problems or args.allow_changes
 
 manifest = {
     "collection": args.collection,
     "chroma_count": total,
-    "exported": written,
+    "chroma_count_after": count_after,
+    "exported": len(seen),
+    "duplicates_skipped": duplicates,
     "dimension": dimension,
     "metric": metric,
     "metric_source": metric_source,
     "exported_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+    "problems": problems,
+    "pass": passed,
 }
 with open(f"{args.out}.manifest.json", "w", encoding="utf-8") as f:
     json.dump(manifest, f, indent=2)
 
-print(json.dumps({**manifest, "pass": written == total}, indent=2))
+print(json.dumps(manifest, indent=2))
+raise SystemExit(0 if passed else 1)

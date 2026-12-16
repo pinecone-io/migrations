@@ -109,7 +109,10 @@ if args.collection:
     batches = chroma_batches()
 else:
     with open(f"{args.from_export}.manifest.json", encoding="utf-8") as f:
-        source_count = json.load(f)["exported"]
+        manifest = json.load(f)
+    if not manifest.get("pass", True):
+        raise SystemExit(f"This snapshot is incomplete. Run export.py again. {manifest['problems']}")
+    source_count = manifest["exported"]
     batches = export_batches()
 
 read = 0

@@ -34,7 +34,9 @@ A snapshot takes about 9 bytes per dimension per row. Check free disk space, the
 uv run --with "chromadb==<version>" "$SCRIPTS/export.py" --collection <collection> --out <collection>
 ```
 
-Pass: `pass` is `true`. On Chroma Cloud, stop here if the user isn't ready to load. The files are all they need after Dec 22.
+Pass: `pass` is `true`, so every ID was saved once and the row count didn't change during the export. If it fails, run it again. If the app is still writing to open-source Chroma, add `--allow-changes` for this trial copy. Never use that flag for Chroma Cloud or for the final copy in Step 6.
+
+On Chroma Cloud, stop here if the user isn't ready to load. The files are all they need after Dec 22.
 
 Then check the rows against Pinecone's limits. This needs no account and sends nothing:
 
@@ -49,9 +51,10 @@ Each entry in `problems` blocks the load. Show the user the problem, the row cou
 | A metadata key starts with `_` or `$`, or clashes with `embedding` or `document` | `--rename OLD=NEW`. Use the new name in the app's code too. |
 | Integers over 2^53 | `--ints-as-strings <key>`. Filters on that key then compare text, so range filters stop working. |
 | A list of non-text values | `--lists-as-strings`. Filters on that key then compare text. |
-| A document over 100 KB or 10,000 words | Split it into chunks and re-embed them, or use `--omit-long-text` to load the row without its text. The word count is an estimate, so a document near the limit can still be refused during the load. |
+| A document over 100 KB or 10,000 words, or with a word over 1,024 bytes (text without spaces, such as Chinese or Japanese, can count as one word) | Split it into chunks and re-embed them, or use `--omit-long-text` to load the row without its text. The word count is an estimate, so a document near the limit can still be refused during the load. |
 | Metadata over 40 KB | Ask the user. Usually one large field belongs in another store. |
-| An ID that isn't ASCII, or is over 512 characters | Ask the user. The ID has to change everywhere the app uses it. |
+| An ID that isn't ASCII, or is over 512 characters | `--remap-ids` gives the row a new ID, keeps the old one in a `chroma_id` field, and saves both in `<collection>.id_map.jsonl` during the load. The app has to use the new ID everywhere, so ask the user first. |
+| A vector that is all zeros | Re-embed the row, or use `--skip-zero-vectors` to leave it out. Tell the user how many rows that drops. |
 
 Run the dry run again with the agreed flags until it passes. Use the same flags in Step 3.
 
@@ -114,7 +117,7 @@ If approved, save the changes and run the project's tests. For each kind of filt
 
 Skip this for Chroma Cloud, because its data can't change any more.
 
-Ask the user to pause writes to the collections, and keep them paused until Step 7. Then run `export.py` again, load into a new namespace with `--namespace <collection>-final`, and repeat Step 4 with the same `--namespace`. A new namespace matters: loading over the old one would keep rows that were deleted from Chroma since the first copy. Update the namespace in the app's code. After Step 7, offer to delete the trial namespace: `index.namespaces.delete(name="<collection>")`.
+Ask the user to pause writes to the collections, and keep them paused until Step 7. Then run `export.py` again without `--allow-changes`, load into a new namespace with `--namespace <collection>-final`, and repeat Step 4 with the same `--namespace`. A new namespace matters: loading over the old one would keep rows that were deleted from Chroma since the first copy. Update the namespace in the app's code. After Step 7, offer to delete the trial namespace: `index.namespaces.delete(name="<collection>")`.
 
 Undo: resume writes to Chroma.
 
