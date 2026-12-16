@@ -27,7 +27,7 @@ for match in response.matches:
 | `collection.query(query_embeddings=[v], n_results=k)` | `index.documents.search(...)` as above, with `top_k=k`. One query per call. |
 | `collection.query(query_texts=[...])` | Embed the text with the **same** embedding model the app uses today, then search as above. |
 | `collection.get(ids=[...])` | `index.documents.fetch(namespace=ns, ids=[...])`, up to 1,000 IDs per call |
-| `collection.get(where=...)` | `index.documents.fetch(namespace=ns, filter=...)`, following `response.pagination` for more pages |
+| `collection.get(where=...)` | `index.documents.fetch(namespace=ns, filter=...)`, following `response.pagination` for more pages. After a bulk load it can return nothing for several minutes, while `search` with the same filter already works. |
 | `collection.count()` | `index.namespaces.describe(name=ns).record_count`, which lags behind recent writes |
 | `include=["documents", "metadatas"]` | `include_fields=["*"]`, or a list of names. `search` returns only the ID and score unless you ask for more. |
 

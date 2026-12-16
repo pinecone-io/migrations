@@ -114,7 +114,7 @@ If approved, save the changes and run the project's tests. For each kind of filt
 
 Skip this for Chroma Cloud, because its data can't change any more.
 
-Ask the user to pause writes to the collections, and keep them paused until Step 7. Then run `export.py` again, load into a new namespace with `--namespace <collection>-final`, and repeat Step 4 with the same `--namespace`. A new namespace matters: loading over the old one would keep rows that were deleted from Chroma since the first copy. Update the namespace in the app's code.
+Ask the user to pause writes to the collections, and keep them paused until Step 7. Then run `export.py` again, load into a new namespace with `--namespace <collection>-final`, and repeat Step 4 with the same `--namespace`. A new namespace matters: loading over the old one would keep rows that were deleted from Chroma since the first copy. Update the namespace in the app's code. After Step 7, offer to delete the trial namespace: `index.namespaces.delete(name="<collection>")`.
 
 Undo: resume writes to Chroma.
 

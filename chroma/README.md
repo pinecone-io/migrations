@@ -9,7 +9,7 @@ Move your Chroma collections to one of two places:
 
 Your coding agent reads your repo, recommends one, and asks you to confirm before it does anything.
 
-- With a coding agent that reads skills (Claude Code): install [skill/](skill/) and ask it to migrate your Chroma collections.
+- With a coding agent that reads skills (Claude Code): install [skill/](skill/) and ask it to migrate your Chroma collections. The skill is now named `pinecone-chroma-migration`. If you installed it as `pinecone-chroma-to-postgres`, remove that copy.
 - With any other coding agent: point it at [RUNBOOK.md](RUNBOOK.md).
 - By hand: follow [RUNBOOK.md](RUNBOOK.md) for Postgres, or [to-pinecone.md](skill/references/to-pinecone.md) for Pinecone.
 
