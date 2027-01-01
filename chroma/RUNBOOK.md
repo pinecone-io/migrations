@@ -11,7 +11,7 @@ This runbook moves the vectors in the user's Chroma collections to one of two pl
 
 > **Tell the user up front:** "I'll read your code first and suggest where to move your vectors. Then I'll ask before every step that reads or changes your data, and you can stop at any step."
 
-The Postgres path is tested with pg_pinecone 0.15.0 on PostgreSQL 17 and 18, with chromadb 0.6 and 1.x.
+The Postgres path is tested with pg_pinecone 0.16.0 on PostgreSQL 17 and 18, with chromadb 0.6 and 1.x.
 
 ## Pick the destination
 
@@ -135,7 +135,7 @@ For an existing Postgres server, connect with `psql` and run only the read-only 
 | 6b | Port free (Docker path) | `psql postgresql://localhost:5432 -c ''` fails to connect | Nothing on 5432 | Not a blocker: use another port, for example `-p 5433:5432`, in Step 3c and `PG_DSN` |
 | 6c | Postgres version (existing server) | `SHOW server_version_num;` | 170000 or higher | Upgrade to PostgreSQL 17 or 18 |
 | 6d | Superuser (existing server) | `SELECT rolsuper FROM pg_roles WHERE rolname = current_user;` | `true` | Use a superuser account. Managed hosts that don't allow your own extensions can't run pg_pinecone. Try it in Docker, and use a host from the pg_pinecone README's Deploy section (Railway or Render) for production, or go back and pick Pinecone. |
-| 6e | Extensions available (existing server or compose service) | `SELECT name FROM pg_available_extensions WHERE name IN ('vector', 'pg_pinecone');` | Both listed | Install pg_pinecone on the server first: https://github.com/pinecone-io/pg_pinecone#quickstart. For a compose service on the stock `postgres` image, propose changing the image to `pineconeteam/pg_pinecone:0.15.0-pg17` or `-pg18`, matching its major version. Back up the database first, and ask before changing the file. |
+| 6e | Extensions available (existing server or compose service) | `SELECT name FROM pg_available_extensions WHERE name IN ('vector', 'pg_pinecone');` | Both listed | Install pg_pinecone on the server first: https://github.com/pinecone-io/pg_pinecone#quickstart. For a compose service on the stock `postgres` image, propose changing the image to `pineconeteam/pg_pinecone:0.16.0-pg17` or `-pg18`, matching its major version. Back up the database first, and ask before changing the file. |
 
 ### 2c. Report the results
 
@@ -187,14 +187,14 @@ Docker path:
 PORT=5432   # or the port from check 6b
 docker run -d --name pg_pinecone -p $PORT:5432 \
   -e POSTGRES_PASSWORD=secret \
-  pineconeteam/pg_pinecone:0.15.0-pg17 \
+  pineconeteam/pg_pinecone:0.16.0-pg17 \
   -c shared_preload_libraries=pg_pinecone
 for i in $(seq 60); do psql postgresql://postgres:secret@localhost:$PORT -c '' 2>/dev/null && break; sleep 1; done
 psql postgresql://postgres:secret@localhost:$PORT -c "CREATE DATABASE app;" &&
   export PG_DSN=postgresql://postgres:secret@localhost:$PORT/app
 ```
 
-Use the tag `0.15.0-pg18` for PostgreSQL 18.
+Use the tag `0.16.0-pg18` for PostgreSQL 18.
 
 Both paths, in the target database:
 
